@@ -20,7 +20,7 @@ A lightweight, high-performance wallet service for managing accounts, balances, 
 ## Quick Start
 
 ```bash
-git clone https://github.com/your-org/wallet.git
+git clone https://github.com/Valroque/wallet.git
 cd wallet
 docker-compose up
 ```
