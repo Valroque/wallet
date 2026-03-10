@@ -22,3 +22,9 @@ hs_err_pid*
 
 # Environment
 .env
+
+# AI tools
+.claude/
+.cursorrules
+.cursorignore
+.cursor/
