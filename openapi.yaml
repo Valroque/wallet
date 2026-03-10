@@ -1,0 +1,684 @@
+openapi: 3.0.3
+info:
+  title: Wallet Service API
+  description: A lightweight, high-performance wallet service for managing accounts, balances, and transactions.
+  version: 1.0.0
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: healthCheck
+      tags: [System]
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /accounts:
+    post:
+      summary: Create account
+      operationId: createAccount
+      tags: [Accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAccountRequest"
+            example:
+              client_id: "payments-svc"
+              currency: "USD"
+              primary_owner: "user-123"
+              secondary_owners: ["user-456"]
+              max_balance: 10000000
+      responses:
+        "201":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /accounts/{id}:
+    get:
+      summary: Get account
+      operationId: getAccount
+      tags: [Accounts]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: Account details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /accounts/{id}/status:
+    patch:
+      summary: Update account status
+      operationId: updateAccountStatus
+      tags: [Accounts]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [ACTIVE, CREDIT_BLOCKED, DEBIT_BLOCKED, FROZEN, CLOSED]
+            example:
+              status: FROZEN
+      responses:
+        "200":
+          description: Status updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/constraints:
+    patch:
+      summary: Update balance constraints
+      operationId: updateConstraints
+      tags: [Accounts]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BalanceConstraints"
+            example:
+              max_balance: 5000000
+              min_balance: 1000
+              allow_overdraft: false
+              overdraft_limit: 0
+      responses:
+        "200":
+          description: Constraints updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+
+  /accounts/{id}/owners:
+    post:
+      summary: Add secondary owner
+      operationId: addOwner
+      tags: [Accounts]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              properties:
+                user_id:
+                  type: string
+            example:
+              user_id: "user-789"
+      responses:
+        "201":
+          description: Owner added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccountOwner"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/owners/{userId}:
+    delete:
+      summary: Remove secondary owner
+      operationId: removeOwner
+      tags: [Accounts]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Owner removed
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/credit:
+    post:
+      summary: Credit account (direct, immediate settlement)
+      operationId: credit
+      tags: [Transactions]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransactionRequest"
+            example:
+              client_id: "payments-svc"
+              transaction_id: "deposit-001"
+              amount: 50000
+              currency: "USD"
+              metadata:
+                source: "bank_transfer"
+                reference: "ref-123"
+      responses:
+        "201":
+          description: Credit applied (or idempotent replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/debit:
+    post:
+      summary: Debit account (direct, immediate settlement)
+      operationId: debit
+      tags: [Transactions]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransactionRequest"
+      responses:
+        "201":
+          description: Debit applied (or idempotent replay)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/hold:
+    post:
+      summary: Place a hold (reserve funds without moving them)
+      operationId: createHold
+      tags: [Holds]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HoldRequest"
+            example:
+              client_id: "ecommerce-svc"
+              transaction_id: "order-7890-auth"
+              type: "DEBIT"
+              amount: 5000
+              currency: "USD"
+              expires_at: "2026-03-11T00:00:00Z"
+      responses:
+        "201":
+          description: Hold placed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+
+  /transactions/{txnId}/commit:
+    post:
+      summary: Commit a pending hold (full or partial capture)
+      operationId: commitHold
+      tags: [Holds]
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: integer
+                  format: int64
+                  description: Commit amount. Must be <= original hold. Omit for full capture.
+            example:
+              amount: 4500
+      responses:
+        "200":
+          description: Hold committed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /transactions/{txnId}/void:
+    post:
+      summary: Void a pending hold (release reserved funds)
+      operationId: voidHold
+      tags: [Holds]
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      responses:
+        "200":
+          description: Hold voided
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /transactions/{txnId}/reverse:
+    post:
+      summary: Reverse a committed transaction (full or partial refund)
+      operationId: reverseTransaction
+      tags: [Reversals]
+      parameters:
+        - $ref: "#/components/parameters/TransactionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReversalRequest"
+            example:
+              client_id: "shop-svc"
+              transaction_id: "refund-abc-123"
+              amount: 3000
+      responses:
+        "201":
+          description: Reversal created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Transaction"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /accounts/{id}/transactions:
+    get:
+      summary: List transactions for an account
+      operationId: listTransactions
+      tags: [Transactions]
+      parameters:
+        - $ref: "#/components/parameters/AccountId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Transaction list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transactions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Transaction"
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+  /bulk/transactions:
+    post:
+      summary: Batch credit/debit (atomic, all-or-nothing)
+      operationId: bulkTransact
+      tags: [Bulk]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkRequest"
+      responses:
+        "201":
+          description: All entries applied
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transactions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Transaction"
+                  count:
+                    type: integer
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+components:
+  parameters:
+    AccountId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TransactionId:
+      name: txnId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    CreateAccountRequest:
+      type: object
+      required: [client_id, currency, primary_owner]
+      properties:
+        client_id:
+          type: string
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          description: ISO 4217 currency code
+        primary_owner:
+          type: string
+        secondary_owners:
+          type: array
+          items:
+            type: string
+          maxItems: 2
+        max_balance:
+          type: integer
+          format: int64
+          nullable: true
+        min_balance:
+          type: integer
+          format: int64
+          default: 0
+        allow_overdraft:
+          type: boolean
+          default: false
+        overdraft_limit:
+          type: integer
+          format: int64
+          default: 0
+
+    Account:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+        currency:
+          type: string
+        posted_balance:
+          type: integer
+          format: int64
+        pending_debit:
+          type: integer
+          format: int64
+        pending_credit:
+          type: integer
+          format: int64
+        available_balance:
+          type: integer
+          format: int64
+          description: "Computed: posted_balance - pending_debit"
+        status:
+          type: string
+          enum: [ACTIVE, CREDIT_BLOCKED, DEBIT_BLOCKED, FROZEN, CLOSED]
+        constraints:
+          $ref: "#/components/schemas/BalanceConstraints"
+        owners:
+          type: array
+          items:
+            $ref: "#/components/schemas/AccountOwner"
+        version:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    BalanceConstraints:
+      type: object
+      properties:
+        max_balance:
+          type: integer
+          format: int64
+          nullable: true
+        min_balance:
+          type: integer
+          format: int64
+          default: 0
+        allow_overdraft:
+          type: boolean
+          default: false
+        overdraft_limit:
+          type: integer
+          format: int64
+          default: 0
+
+    AccountOwner:
+      type: object
+      properties:
+        user_id:
+          type: string
+        role:
+          type: string
+          enum: [PRIMARY, SECONDARY]
+        created_at:
+          type: string
+          format: date-time
+
+    TransactionRequest:
+      type: object
+      required: [client_id, transaction_id, amount, currency]
+      properties:
+        client_id:
+          type: string
+        transaction_id:
+          type: string
+          description: Idempotency key (unique per client_id)
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Amount in smallest currency unit (cents, paise)
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        metadata:
+          type: object
+          additionalProperties: true
+
+    HoldRequest:
+      allOf:
+        - $ref: "#/components/schemas/TransactionRequest"
+        - type: object
+          required: [type]
+          properties:
+            type:
+              type: string
+              enum: [CREDIT, DEBIT]
+            expires_at:
+              type: string
+              format: date-time
+              description: Optional expiry. Hold auto-voids after this time.
+
+    ReversalRequest:
+      type: object
+      required: [client_id, transaction_id]
+      properties:
+        client_id:
+          type: string
+        transaction_id:
+          type: string
+          description: Idempotency key for this reversal
+        amount:
+          type: integer
+          format: int64
+          description: Partial reversal amount. Omit for full reversal.
+        metadata:
+          type: object
+          additionalProperties: true
+
+    BulkRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [account_id, client_id, transaction_id, type, amount, currency]
+            properties:
+              account_id:
+                type: string
+                format: uuid
+              client_id:
+                type: string
+              transaction_id:
+                type: string
+              type:
+                type: string
+                enum: [CREDIT, DEBIT]
+              amount:
+                type: integer
+                format: int64
+                minimum: 1
+              currency:
+                type: string
+                minLength: 3
+                maxLength: 3
+              metadata:
+                type: object
+                additionalProperties: true
+
+    Transaction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+        transaction_id:
+          type: string
+        type:
+          type: string
+          enum: [CREDIT, DEBIT]
+        status:
+          type: string
+          enum: [PENDING, COMMITTED, VOIDED, EXPIRED]
+        amount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        posted_balance_after:
+          type: integer
+          format: int64
+          nullable: true
+        reversal_of:
+          type: string
+          format: uuid
+          nullable: true
+        original_hold_amount:
+          type: integer
+          format: int64
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        metadata:
+          type: object
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    UnprocessableEntity:
+      description: Business rule violation
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

@@ -1,0 +1,9 @@
+{
+  "pg.host": "localhost",
+  "pg.port": 5432,
+  "pg.database": "wallet",
+  "pg.user": "postgres",
+  "pg.password": "postgres",
+  "pg.pool.size": 32,
+  "http.port": 8080
+}
